@@ -6,6 +6,7 @@
   const PRICE_ONLY = /^([\d,]+)\s*원$/;
   const DATE_LINE = /^(?:(\d{4})\.\s*)?(\d{1,2})\.\s*(\d{1,2})\.\s*(?:\d{1,2}:\d{2})?\s*결제/;
   const STATUS_LINE_RE = /^(배송준비중|배송중|배송완료|구매확정완료|구매확정|결제완료|취소완료|반품완료|상품준비중|발송완료|입금대기|환불완료|교환완료|출발준비중)(\s|$)/;
+  const CANCEL_RE = /^(결제\s*취소(?:\s*완료)?|취소완료|반품완료|환불완료)(\s|$)/;
   const META_RE = /^(일요배송|새벽배송|배송|N\s*배송|도착보장|무료교환반품|무료반품|무료교환|결제일시|주문 상세 보기|더보기|배송조회|현재 배송 상태|발송준비|배송시작|도착예정|다시 담기|자세히 보기|추가상품|포함\s*\d+건|총|\d+|건|.*펼쳐보기|.*접기|구매확정하고.*|리뷰쓰고.*|.*적립 완료|.*도착보장|.*자동 구매확정 예정|\d+\.\d+\.\(.\).*)$/;
 
   // 한 줄에 합쳐지지 않은 "가격 / (결제일시) / 날짜" 를 "가격 날짜" 한 줄로 합친다.
@@ -64,9 +65,11 @@
 
     for (const seg of segs) {
       const di = seg.findIndex(x => typeof x === "object");
+      const cancelled = seg.some(x => typeof x === "string" && CANCEL_RE.test(x));
       if (di >= 0) {
-        const date = resolveDate(seg[di].date);
+        const date = resolveDate(seg[di].date);   // 취소 건도 날짜 흐름(연도 추정)에는 반영
         lastDate = date;
+        if (cancelled) continue;
         const headAmount = Number(seg[di].price.replace(/[^\d]/g, ""));
         const headName = findName(seg, 0, di - 1);
         const isBundle = seg.some(x => typeof x === "string" && /^포함\s*\d+건$/.test(x));
@@ -82,7 +85,7 @@
         }
         if (children.length) rows.push(...children);
         else if (headName && headAmount > 0) rows.push({ date, amount: headAmount, name: headName + (isBundle ? " (묶음주문 합계)" : "") });
-      } else if (lastDate && seg.some(x => x === "추가상품")) {
+      } else if (!cancelled && lastDate && seg.some(x => x === "추가상품")) {
         // 추가상품은 결제일이 따로 없으므로 바로 앞 주문의 결제일을 따른다
         const pi = seg.findIndex(x => typeof x === "string" && PRICE_ONLY.test(x));
         if (pi >= 0) {
@@ -113,7 +116,8 @@
           name = c; break;
         }
         const amount = Number(p[1].replace(/,/g, ""));
-        if (name && amount > 0) rows.push({ date: curDate, amount, name });
+        const cancelled = buffer.some(c => CANCEL_RE.test(c));
+        if (name && amount > 0 && !cancelled) rows.push({ date: curDate, amount, name });
         buffer = []; continue;
       }
       buffer.push(line);
